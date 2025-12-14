@@ -1,0 +1,72 @@
+import xarray as xr
+import numpy as np
+
+# Открываем годовой файл
+input_file = 'C:/Users/ZakharovaED4/copernicus/2025.nc'
+output_file = 'C:/Users/ZakharovaED4/copernicus/result/epo_russia_2025.nc'
+
+# Открываем NetCDF
+ds = xr.open_dataset(input_file)
+
+# Вычитаем снег
+rain = ds['tp'] - ds['sf']
+
+# Убираем отрицательные значения
+rain = rain.where(rain >= 0)
+
+# Переводим в мм
+rain_mm = rain * 1000
+
+# Инициализируем массив для ЭПО (сначала все значения нули)
+epo_total = xr.zeros_like(rain_mm.isel(valid_time=0))
+
+# Проходим по всем точкам
+for lat_idx in range(rain_mm.sizes['latitude']):
+    for lon_idx in range(rain_mm.sizes['longitude']):
+        rain_series = rain_mm[:, lat_idx, lon_idx].values
+
+        rain_sum = 0
+        cell_count = 0
+        rain_max = 0
+        series_active = False
+        epo_sum = 0
+
+        for rain_value in rain_series:
+            if np.isnan(rain_value):
+                continue  # пропускаем пропуски
+
+            if rain_value >= 0.01:
+                rain_sum += rain_value
+                cell_count += 1
+                rain_max = max(rain_max, rain_value)
+                series_active = True
+            else:
+                if series_active:
+                    if rain_sum > 10 and cell_count > 0:
+                        rain_avg = rain_sum / cell_count
+                        if rain_avg > 0:
+                            epo = 0.01 * (24.73 + 8.94 * np.log10(rain_avg) * rain_sum) * rain_max
+                            epo_sum += epo  # накапливаем ЭПО за все события
+                    # сбрасываем серию
+                    rain_sum = 0
+                    cell_count = 0
+                    rain_max = 0
+                    series_active = False
+
+        # После окончания всех часов проверяем последнюю серию
+        if series_active and rain_sum > 10 and cell_count > 0:
+            rain_avg = rain_sum / cell_count
+            if rain_avg > 0:
+                epo = 0.01 * (24.73 + 8.94 * np.log10(rain_avg) * rain_sum) * rain_max
+                epo_sum += epo
+
+        # Записываем итоговую сумму ЭПО в карту
+        epo_total[lat_idx, lon_idx] = epo_sum
+
+# Делаем новый датасет
+epo_ds = epo_total.to_dataset(name='epo')
+
+# Сохраняем
+epo_ds.to_netcdf(output_file)
+
+print(f"Готово! ЭПО файл сохранён: {output_file}")
